@@ -196,6 +196,8 @@ pub fn copy_to_parquet(c: &Connection, select: &str, path: &Path) -> Result<usiz
     let n = c
         .execute(&format!("COPY ({select}) TO {} ({PARQUET_OPTS})", sql_path(&tmp)), [])
         .with_context(|| format!("Parquet 書き出しに失敗: {}", path.display()))?;
+    // COPY は fsync しない。元データの削除が先に確定しないよう、ここで同期する
+    std::fs::OpenOptions::new().write(true).open(&tmp)?.sync_all()?;
     std::fs::rename(&tmp, path)?;
     Ok(n)
 }
