@@ -33,26 +33,22 @@ sudo sh deploy/install.sh                        # /usr/local/bin/parqlog、/etc
 
 ## Windows で試す（開発・お試し用）
 
-Windows では常駐（サービス化）はせず、コンソールで動かして試すだけを想定しています。
+Windows では systemd の代わりに、Tauri アプリが `parqlog run` を子プロセスとして起動・停止します。
 
 ```powershell
 # 必要なもの: Rust（MSVC）、Visual Studio Build Tools（C++）、Node.js 20 以降、WebView2（Windows 11 は標準）
 cargo build -p parqlog                    # 初回は DuckDB のビルドに 15〜30 分
-target\debug\parqlog init-config         # カレントフォルダに parqlog.toml を作る（データは .\data）
-target\debug\parqlog run                 # Ctrl+C で停止
-```
-
-画面は別のコンソールで、ブラウザか Tauri アプリのどちらかで開きます。
-
-```powershell
 cd app\ui
 npm install
-npm run dev     # ブラウザで http://localhost:1420 を開く
-npm run app     # Tauri アプリとして開く（初回は Rust のビルドに数分）
+npm run dev                               # Tauri アプリとして開く（初回は Rust のビルドに数分）
 ```
 
-- 画面は `http://127.0.0.1:8086` の parqlog に接続します。
-- サービスの開始・停止とログ表示は systemd 専用なので、Windows では使えません（ログは `parqlog run` のコンソールに出ます）。
+- アプリの起動時に parqlog が動いていなければ、自動で起動します（コンソール窓は出ません）。「サービス」画面やタスクトレイから開始・停止・再起動もできます。
+- アプリを終了する（トレイの「終了」）と、アプリが起動した parqlog はデータを書き切ってから停止します。ウィンドウを閉じるだけならトレイに残り、parqlog も動き続けます。
+- 自分でコンソールから `parqlog run` を動かしている場合は、それをそのまま使います（アプリからは停止できません）。
+- parqlog.exe は次の順に探します: 環境変数 `PARQLOG_EXE` → アプリと同じフォルダ → 上位フォルダの `target\release` / `target\debug`（リポジトリで `cargo build` した物）→ PATH。
+- 設定・データ・ログの場所は次の順に決めます: 環境変数 `PARQLOG_HOME` → アプリのカレントフォルダに `parqlog.toml` があればそこ → `%LOCALAPPDATA%\parqlog`。設定ファイルが無ければ既定値で作ります（データは `data`、ログは `parqlog.log`、前回分は `parqlog.log.1`）。`PARQLOG_CONFIG` で設定ファイルを直接指定することもできます。
+- 画面は `http://127.0.0.1:8086` の parqlog に接続します（設定の `http.listen` に従います）。
 - Windows での動作確認はまだしていません。
 
 ## データを入れる

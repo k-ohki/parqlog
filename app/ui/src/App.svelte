@@ -63,12 +63,12 @@
 
 <style>
   .shell { display: flex; height: 100vh; }
-  nav { width: 196px; flex: none; background: #111827; color: #cbd5e1; display: flex; flex-direction: column; padding: 12px 8px; gap: 2px; }
-  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; color: #fff; font-size: 16px; padding: 4px 10px 14px; letter-spacing: 0.04em; }
+  nav { width: 196px; flex: none; background: var(--panel); color: #4b5563; border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 12px 8px; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; color: var(--text); font-size: 16px; padding: 4px 10px 14px; letter-spacing: 0.04em; }
   .logo { width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(#22a05a 0 70%, #2563eb 0); }
   nav button { display: flex; align-items: center; gap: 10px; background: none; border: 0; color: inherit; padding: 8px 10px; border-radius: 6px; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
-  nav button:hover { background: #1f2937; color: #fff; }
-  nav button.active { background: #2563eb; color: #fff; }
+  nav button:hover { background: var(--bg-soft); color: var(--text); }
+  nav button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .pill { margin-left: auto; background: var(--danger); color: #fff; border-radius: 99px; font-size: 11px; padding: 0 7px; }
   .grow { flex: 1; }
   .status { font-size: 12px !important; }

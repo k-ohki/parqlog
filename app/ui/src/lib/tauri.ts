@@ -12,6 +12,8 @@ export interface ServiceInfo {
   installed: boolean;
   state: "running" | "stopped" | "start_pending" | "stop_pending" | "failed" | "other" | "unsupported";
   pid: number | null;
+  /** systemd / process（Windows: アプリが parqlog run を子プロセスとして起動） */
+  manager: "systemd" | "process";
 }
 
 export const native = {

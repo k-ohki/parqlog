@@ -1,8 +1,10 @@
 //! parqlog デスクトップアプリ（Tauri 2）
 //!
 //! データはすべて parqlog の HTTP API から画面（WebView）が直接取得する。
-//! Rust 側は OS に関わる操作（systemd の操作、設定ファイル、ログ、ファイルの読み書き、タスクトレイ）だけを担う。
+//! Rust 側は OS に関わる操作（サービスの操作、設定ファイル、ログ、ファイルの読み書き、タスクトレイ）だけを担う。
+//! Windows では、parqlog が動いていなければアプリの起動時に parqlog run を子プロセスとして自動で起動する。
 
+mod local;
 mod service;
 
 use serde::Serialize;
@@ -17,11 +19,20 @@ use tauri::{AppHandle, Manager, WindowEvent};
 
 // ---- 設定ファイルの場所と API の URL -----------------------------------------
 
-fn config_path() -> PathBuf {
-    std::env::var("PARQLOG_CONFIG").map(PathBuf::from).unwrap_or_else(|_| {
-        // Windows は試用のみ（parqlog run と同じカレントフォルダの設定を見る想定）
-        PathBuf::from(if cfg!(windows) { "parqlog.toml" } else { "/etc/parqlog/parqlog.toml" })
-    })
+pub(crate) fn config_path() -> PathBuf {
+    let p = std::env::var("PARQLOG_CONFIG").map(PathBuf::from).unwrap_or_else(|_| {
+        // Windows は local::home_dir()（PARQLOG_HOME → カレントフォルダ → %LOCALAPPDATA%\parqlog）
+        if cfg!(windows) {
+            local::home_dir().join("parqlog.toml")
+        } else {
+            PathBuf::from("/etc/parqlog/parqlog.toml")
+        }
+    });
+    if p.is_relative() {
+        std::env::current_dir().map(|d| d.join(&p)).unwrap_or(p)
+    } else {
+        p
+    }
 }
 
 fn read_config_file() -> Option<toml::Value> {
@@ -41,14 +52,23 @@ fn api_base_url() -> String {
     format!("http://{listen}")
 }
 
-/// PATH から parqlog を探す（pkexec には絶対パスが必要）
+/// parqlog コマンドを探す（pkexec には絶対パスが必要）
 fn parqlog_exe() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return local::find_exe();
+    }
     std::env::var_os("PATH")
         .and_then(|p| std::env::split_paths(&p).map(|d| d.join("parqlog")).find(|f| f.is_file()))
 }
 
 fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build().into()
+}
+
+/// parqlog の API が応答するか
+pub(crate) fn api_alive() -> bool {
+    let url = format!("{}/health", api_base_url());
+    matches!(agent(Duration::from_millis(1500)).get(&url).call(), Ok(res) if res.status().is_success())
 }
 
 fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> impl std::future::Future<Output = Result<T, String>> {
@@ -280,7 +300,11 @@ fn show_main(app: &AppHandle) {
 fn check_health() -> (Health, String) {
     let svc = service::status();
     if svc.state != "unsupported" && svc.state != "running" {
-        let s = if svc.installed { "サービス停止中" } else { "サービス未登録" };
+        let s = match (svc.installed, svc.manager.as_str()) {
+            (true, _) => "サービス停止中",
+            (false, "process") => "parqlog.exe が見つかりません",
+            (false, _) => "サービス未登録",
+        };
         return (Health::Down, format!("parqlog: {s}"));
     }
     let url = format!("{}/api/status", api_base_url());
@@ -387,6 +411,16 @@ pub fn run() {
             if !std::env::args().any(|a| a == "--minimized") {
                 show_main(app.handle());
             }
+            // Windows: parqlog が動いていなければ子プロセスとして起動する
+            if cfg!(windows) {
+                std::thread::Builder::new().name("parqlog-autostart".into()).spawn(|| {
+                    if !api_alive() {
+                        if let Err(e) = local::start() {
+                            eprintln!("parqlog を自動起動できません: {e}");
+                        }
+                    }
+                })?;
+            }
             Ok(())
         })
         .on_window_event(|w, ev| {
@@ -396,6 +430,14 @@ pub fn run() {
                 let _ = w.hide();
             }
         })
-        .run(tauri::generate_context!())
-        .expect("parqlog アプリを起動できません");
+        .build(tauri::generate_context!())
+        .expect("parqlog アプリを起動できません")
+        .run(|_app, ev| {
+            // アプリ終了時は、このアプリが起動した parqlog を止める（データを書き切ってから終了）
+            if let tauri::RunEvent::Exit = ev {
+                if cfg!(windows) {
+                    local::shutdown();
+                }
+            }
+        });
 }

@@ -103,7 +103,7 @@
       <h2>サービス</h2>
       {#if isTauri}
         {#if svc && svc.state === "unsupported"}
-          <p class="muted">systemd が無い環境（Windows など）では、サービスの操作はできません。parqlog run をコンソールで動かしてください。</p>
+          <p class="muted">systemd が無い環境では、サービスの操作はできません。parqlog run をコンソールで動かしてください。</p>
         {:else if svc}
           <div class="svc">
             <span class="badge {svc.installed ? (svc.state === 'failed' ? 'stopped' : svc.state) : 'none'}">{svc.installed ? stateLabel[svc.state] : "未登録"}</span>
@@ -115,10 +115,17 @@
               <button onclick={() => run("停止", native.serviceStop, "サービスを停止すると、その間のデータは受信できません（送信側が再送しない場合は欠測になります）。停止しますか？")} disabled={!!busy || svc.state === "stopped"}>停止</button>
               <button onclick={() => run("再起動", native.serviceRestart)} disabled={!!busy}>再起動</button>
             {:else}
-              <p class="muted">parqlog.service が登録されていません（README の手順で systemd に登録してください）。</p>
+              {#if svc.manager === "process"}
+                <p class="muted">parqlog.exe が見つかりません（cargo build -p parqlog でビルドするか、環境変数 PARQLOG_EXE で場所を指定してください）。</p>
+              {:else}
+                <p class="muted">parqlog.service が登録されていません（README の手順で systemd に登録してください）。</p>
+              {/if}
             {/if}
           </div>
           {#if busy}<p class="muted">{busy}中…</p>{/if}
+          {#if svc.manager === "process"}
+            <p class="muted">Windows では、このアプリが parqlog を起動・停止します（アプリの起動時に動いていなければ自動で起動し、アプリを終了すると停止します）。</p>
+          {/if}
         {/if}
       {:else}
         <p class="muted">サービスの開始・停止はデスクトップアプリから行えます。</p>

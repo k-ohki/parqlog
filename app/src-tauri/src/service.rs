@@ -1,5 +1,6 @@
-//! systemd のサービス（parqlog.service）の状態取得と操作。
-//! 開始・停止は pkexec（polkit の認証ダイアログ）で systemctl を実行する。
+//! サービスの状態取得と操作。
+//! - Linux: systemd のサービス（parqlog.service）。開始・停止は pkexec（polkit の認証ダイアログ）で systemctl を実行する。
+//! - Windows: このアプリが parqlog run を子プロセスとして起動・停止する（local.rs）。
 
 use serde::Serialize;
 use std::process::Command;
@@ -12,6 +13,8 @@ pub struct ServiceInfo {
     /// running / stopped / start_pending / stop_pending / failed / other / unsupported
     pub state: String,
     pub pid: Option<u32>,
+    /// systemd / process（Windows: このアプリの子プロセス）
+    pub manager: String,
 }
 
 fn systemctl_show() -> Option<std::collections::HashMap<String, String>> {
@@ -31,8 +34,11 @@ fn systemctl_show() -> Option<std::collections::HashMap<String, String>> {
 }
 
 pub fn status() -> ServiceInfo {
+    if cfg!(windows) {
+        return crate::local::status();
+    }
     let Some(m) = systemctl_show() else {
-        return ServiceInfo { installed: false, state: "unsupported".into(), pid: None };
+        return ServiceInfo { installed: false, state: "unsupported".into(), pid: None, manager: "systemd".into() };
     };
     let installed = m.get("LoadState").map(|s| s == "loaded").unwrap_or(false);
     let state = match m.get("ActiveState").map(String::as_str).unwrap_or("") {
@@ -44,11 +50,25 @@ pub fn status() -> ServiceInfo {
         _ => "other",
     };
     let pid = m.get("MainPID").and_then(|p| p.parse().ok()).filter(|p: &u32| *p > 0);
-    ServiceInfo { installed, state: state.into(), pid }
+    ServiceInfo { installed, state: state.into(), pid, manager: "systemd".into() }
 }
 
-/// 管理者権限で実行する（polkit の認証ダイアログが出る）
+/// 管理者権限で実行する（polkit の認証ダイアログが出る）。Windows ではそのまま実行する。
 pub fn run_privileged(program: &str, args: &[&str]) -> Result<(), String> {
+    if cfg!(windows) {
+        let mut c = Command::new(program);
+        c.args(args);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let out = c.output().map_err(|e| format!("{program} を実行できません: {e}"))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        return Err(format!("{program} {} が失敗しました: {}", args.join(" "), String::from_utf8_lossy(&out.stderr).trim()));
+    }
     let out = Command::new("pkexec")
         .arg(program)
         .args(args)
@@ -67,21 +87,30 @@ fn systemctl(action: &str) -> Result<(), String> {
 }
 
 pub fn start() -> Result<(), String> {
+    if cfg!(windows) {
+        return crate::local::start();
+    }
     systemctl("start")
 }
 
 pub fn stop() -> Result<(), String> {
+    if cfg!(windows) {
+        return crate::local::stop();
+    }
     systemctl("stop")
 }
 
 pub fn restart() -> Result<(), String> {
+    if cfg!(windows) {
+        return crate::local::restart();
+    }
     systemctl("restart")
 }
 
 /// サービスのログ（journald）の末尾
 pub fn log_tail(lines: usize) -> Result<String, String> {
     if cfg!(windows) {
-        return Ok("Windows では parqlog run を実行しているコンソールにログが出ます。".into());
+        return crate::local::log_tail(lines);
     }
     let out = Command::new("journalctl")
         .args(["-u", UNIT, "-n", &lines.to_string(), "--no-pager", "-o", "short-iso"])

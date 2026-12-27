@@ -39,7 +39,11 @@ enum Layout {
 #[derive(Subcommand)]
 enum Cmd {
     /// サービスを実行する
-    Run,
+    Run {
+        /// 標準入力が閉じたら停止する（管理アプリが子プロセスとして起動するときに使う）
+        #[arg(long)]
+        stop_on_stdin_eof: bool,
+    },
     /// CSV を取り込む
     Import {
         files: Vec<PathBuf>,
@@ -114,11 +118,11 @@ fn config_path(cli: &Cli) -> PathBuf {
 fn real_main(cli: Cli) -> Result<()> {
     let path = config_path(&cli);
     match cli.cmd {
-        Cmd::Run => {
+        Cmd::Run { stop_on_stdin_eof } => {
             logging::init();
             let cfg = Config::load_or_default(&path)?;
             tracing::info!(config = %path.display(), exists = path.exists(), "parqlog {} を起動", parqlog_core::VERSION);
-            run_server(cfg, path)
+            run_server(cfg, path, stop_on_stdin_eof)
         }
         Cmd::Import { files, layout, measurement, tags, time_column, utc_offset } => {
             if files.is_empty() {
@@ -190,16 +194,47 @@ fn real_main(cli: Cli) -> Result<()> {
     }
 }
 
-fn run_server(cfg: Config, path: PathBuf) -> Result<()> {
+fn run_server(cfg: Config, path: PathBuf, stop_on_stdin_eof: bool) -> Result<()> {
     let store = Arc::new(DuckStore::open(cfg.store_options())?);
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().thread_name("parqlog-http").build()?;
     let data_dir = cfg.data_dir();
     let store: Arc<dyn Store> = store;
-    rt.block_on(parqlog_server::serve(cfg, path, store, data_dir, shutdown_signal()))
+    rt.block_on(parqlog_server::serve(cfg, path, store, data_dir, shutdown_signal(stop_on_stdin_eof)))
+}
+
+/// 停止の合図を待つ。Ctrl+C / SIGTERM のほか、指定があれば標準入力が閉じたとき
+/// （Windows で管理アプリが子プロセスとして起動した場合。親が終了しても確実に止まる）。
+async fn shutdown_signal(stop_on_stdin_eof: bool) {
+    let stdin_eof = async move {
+        if !stop_on_stdin_eof {
+            return std::future::pending::<()>().await;
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        std::thread::Builder::new()
+            .name("stdin-watch".into())
+            .spawn(move || {
+                use std::io::Read;
+                let mut buf = [0u8; 256];
+                let mut stdin = std::io::stdin().lock();
+                while let Ok(n) = stdin.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                }
+                let _ = tx.send(());
+            })
+            .ok();
+        let _ = rx.await;
+        tracing::info!("標準入力が閉じられたので停止します");
+    };
+    tokio::select! {
+        _ = os_signal() => {}
+        _ = stdin_eof => {}
+    }
 }
 
 /// Ctrl+C か SIGTERM（systemd の停止）を待つ
-async fn shutdown_signal() {
+async fn os_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, SignalKind};

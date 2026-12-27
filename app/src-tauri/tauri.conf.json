@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "io.github.k-ohki.parqlog",
   "build": {
-    "beforeDevCommand": "npm --prefix ui run dev",
+    "beforeDevCommand": { "script": "npx vite", "cwd": "../ui" },
     "beforeBuildCommand": "npm --prefix ui run build",
-    "devUrl": "http://localhost:1420",
+    "devUrl": "http://127.0.0.1:1420",
     "frontendDist": "../ui/dist"
   },
   "app": {
