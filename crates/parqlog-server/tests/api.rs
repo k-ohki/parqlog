@@ -327,6 +327,24 @@ async fn prometheus_api_for_grafana() {
     assert_eq!(d["data"]["resultType"], "vector");
     assert_eq!(d["data"]["result"][0]["value"][1], "101");
 
+    // 瞬時クエリ: 期間の集計は境界で割れず、期間外の値も混ざらない
+    let t0 = now_s / 60 * 60 - 600;
+    let body: String = (0..600).map(|i| format!("plc,device=dev03 ramp={i} {}\n", t0 + i)).collect();
+    call(&e.st, ListenerKind::Api, LOCAL, write_req(body, false)).await;
+    e.st.ingest.flush_now();
+    for (f, want) in [("avg", "359.5"), ("min", "210"), ("max", "509")] {
+        let q = urlencode(&format!("{f}_over_time(ramp[5m])"));
+        let (_, _, b) = call(&e.st, ListenerKind::Api, LOCAL, get(&format!("/api/v1/query?query={q}&time={}", t0 + 510))).await;
+        assert_eq!(j(&b)["data"]["result"][0]["value"][1], want, "{f}");
+    }
+
+    // 範囲クエリ: バケットは要求したステップ幅と同じになる
+    for step in [1, 10, 60] {
+        let q = format!("query=ramp&start={t0}&end={}&step={step}", t0 + 600);
+        let (_, _, b) = call(&e.st, ListenerKind::Api, LOCAL, form("/api/v1/query_range", &q)).await;
+        assert_eq!(j(&b)["data"]["result"][0]["values"].as_array().unwrap().len(), 600 / step, "step={step}");
+    }
+
     // 対応していない式はエラー
     let (s, _, b) = call(&e.st, ListenerKind::Api, LOCAL, get(&format!("/api/v1/query?query={}", urlencode("rate(temp[5m])")))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);

@@ -66,7 +66,7 @@ pub struct AggQuery {
     pub series: Vec<SeriesId>,
     pub from_ms: i64,
     pub to_ms: i64,
-    /// 画面の横幅（px）。1系列あたり最大でこの数のバケットを返す。
+    /// 画面の横幅（px）。1系列あたり最大でこの数のバケットを返す。1 なら期間全体を1つに集計する。
     pub width: u32,
     /// 層を強制する場合に指定。None なら自動選択。
     pub tier: Option<Tier>,

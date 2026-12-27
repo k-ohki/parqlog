@@ -1019,9 +1019,14 @@ impl Store for DuckStore {
         if q.series.len() > 500 {
             bail!("系列が多すぎます（最大500）");
         }
-        let (tier, bucket) = Self::choose(q.to_ms - q.from_ms, q.width, q.tier);
-        let a = floor_to(q.from_ms, bucket);
+        let (tier, mut bucket) = Self::choose(q.to_ms - q.from_ms, q.width, q.tier);
         let b = q.to_ms;
+        let mut a = floor_to(q.from_ms, bucket);
+        if q.width == 1 {
+            // 期間全体で1バケット（境界をまたいで2つに割れないようにする）
+            a = floor_to(q.from_ms, tier.resolution_ms());
+            bucket = b - a;
+        }
 
         let mut by_id: HashMap<SeriesId, SeriesAgg> = q
             .series
@@ -1036,7 +1041,7 @@ impl Store for DuckStore {
             let parts = self.source_sql(tier, &l, &known, a, b);
             if !parts.is_empty() {
                 let sql = format!(
-                    "SELECT series_id, (t // {bucket}) * {bucket} AS bt, min(vmin), max(vmax), (sum(vsum) / sum(vcount))::FLOAT \
+                    "SELECT series_id, {a} + ((t - {a}) // {bucket}) * {bucket} AS bt, min(vmin), max(vmax), (sum(vsum) / sum(vcount))::FLOAT \
                      FROM ({}) GROUP BY ALL ORDER BY series_id, bt",
                     parts.join(" UNION ALL ")
                 );

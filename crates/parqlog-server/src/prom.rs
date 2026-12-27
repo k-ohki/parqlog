@@ -25,7 +25,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use parqlog_core::time::{now_ms, parse_duration, MIN};
-use parqlog_core::{AggQuery, Series, SeriesFilter, SeriesId};
+use parqlog_core::{AggQuery, DuckStore, Series, SeriesFilter, SeriesId};
 
 pub fn routes() -> Router<SharedState> {
     Router::new()
@@ -368,7 +368,8 @@ async fn query_range(State(st): State<SharedState>, uri: Uri, body: Bytes) -> Re
             let aq = AggQuery {
                 series: list.iter().map(|s| s.id).collect(),
                 from_ms: start,
-                to_ms: end + 1,
+                // end + 1 にするとバケットがステップ幅より1段粗くなる
+                to_ms: end.max(start + 1),
                 width,
                 tier: None,
             };
@@ -435,7 +436,9 @@ async fn query(State(st): State<SharedState>, uri: Uri, body: Bytes) -> Response
                 }
             } else {
                 let d = range_ms.unwrap();
-                let aq = AggQuery { series: ids, from_ms: t - d, to_ms: t, width: 1, tier: None };
+                // 期間全体を1つの値に集計する。端の誤差が期間の 1/60 以下になる層を使う
+                let (tier, _) = DuckStore::choose(d, 60, None);
+                let aq = AggQuery { series: ids, from_ms: t - d, to_ms: t, width: 1, tier: Some(tier) };
                 let store = st.store.clone();
                 let r = match tokio::task::spawn_blocking(move || store.query_agg(&aq)).await {
                     Ok(Ok(r)) => r,
@@ -444,17 +447,12 @@ async fn query(State(st): State<SharedState>, uri: Uri, body: Bytes) -> Response
                 };
                 let by_id: BTreeMap<SeriesId, &Series> = list.iter().map(|s| (s.id, s)).collect();
                 for s in &r.series {
-                    let vals: Vec<f32> = match agg {
-                        Agg::Avg => s.avg.iter().flatten().copied().collect(),
-                        Agg::Min => s.min.iter().flatten().copied().collect(),
-                        Agg::Max => s.max.iter().flatten().copied().collect(),
+                    let col = match agg {
+                        Agg::Avg => &s.avg,
+                        Agg::Min => &s.min,
+                        Agg::Max => &s.max,
                     };
-                    let v = match agg {
-                        Agg::Min => vals.iter().copied().reduce(f32::min),
-                        Agg::Max => vals.iter().copied().reduce(f32::max),
-                        Agg::Avg => vals.last().copied(),
-                    };
-                    if let Some(v) = v {
+                    if let Some(&Some(v)) = col.first() {
                         let metric = labels_of(by_id[&s.id]);
                         result.push(json!({ "metric": metric, "value": [t as f64 / 1000.0, fmt_val(v)] }));
                     }
